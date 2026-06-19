@@ -8,7 +8,7 @@ Trình quản lý lịch sử clipboard cho Ubuntu (GNOME, Wayland & X11). Lưu 
 - Hỗ trợ **văn bản và ảnh**. Ảnh hiển thị **thumbnail** ngay trong danh sách.
 - Phím tắt toàn cục để mở danh sách (mặc định `Ctrl+Alt+V`), đổi được.
 - Tự **dán ngay** mục đã chọn vào cửa sổ đang focus (clipboard + Ctrl+V qua `ydotool`/`xdotool`).
-- Chạy nền trong session GNOME, tự mở khi đăng nhập (không dùng systemd cho app).
+- KHÔNG chạy nền: chỉ ghi lịch sử khi bạn mở app (mở từ app grid "Clipboard History" hoặc `clipboard-history app`).
 - Tự giải phóng ổ đĩa: text quá 10 mục không được giữ; file ảnh bị loại sẽ được xoá (kèm quét file ảnh mồ côi).
 
 ## Yêu cầu
@@ -40,7 +40,7 @@ systemctl --user enable --now ydotoold
 clipboard-history app
 ```
 
-`install.sh` cài file vào `~/.local/share/clipboard-history/`, tạo lệnh `~/.local/bin/clipboard-history`, đăng ký phím tắt GNOME và autostart.
+`install.sh` cài file vào `~/.local/share/clipboard-history/`, tạo lệnh `~/.local/bin/clipboard-history`, đăng ký phím tắt GNOME và launcher trong app grid (KHÔNG autostart — app chỉ chạy khi bạn mở).
 
 ## Sử dụng
 
