@@ -272,11 +272,11 @@ def show_shortcut_capture_dialog(parent: Optional[object] = None) -> Optional[st
 
     captured: dict[str, Optional[str]] = {"binding": None}
 
-    dialog = Gtk.Dialog(
-        title="Đổi phím tắt",
-        parent=parent,
-        flags=Gtk.DialogFlags.MODAL,
-    )
+    dialog = Gtk.Dialog(title="Đổi phím tắt")
+    if parent is not None:
+        dialog.set_transient_for(parent)
+    dialog.set_modal(True)
+    dialog.set_destroy_with_parent(True)
     dialog.set_default_size(420, 160)
     dialog.add_button("Hủy", Gtk.ResponseType.CANCEL)
     dialog.add_button("Lưu", Gtk.ResponseType.OK)
@@ -1286,7 +1286,7 @@ def run_app() -> int:
             shortcut_button.connect("clicked", self.on_change_shortcut)
 
             hide_button = Gtk.Button(label="Thu nhỏ xuống dock")
-            hide_button.connect("clicked", lambda *_: self.iconify())
+            hide_button.connect("clicked", lambda *_: self.hide_to_background())
 
             box = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=8)
             box.pack_start(self.intro_label, False, False, 0)
@@ -1321,12 +1321,16 @@ def run_app() -> int:
             else:
                 notify(APP_NAME, "Không thể lưu phím tắt vào GNOME.")
 
-        def on_delete_event(self, _widget: Gtk.Widget, _event: Gdk.Event) -> bool:
+        def hide_to_background(self) -> None:
+            # hide() ổn định trên Wayland; iconify()/minimize hay gây lỗi với GTK3.
             self.hide()
             notify(
                 APP_NAME,
                 f"App vẫn chạy nền. Mở lại từ dock hoặc dùng {get_shortcut_display()}.",
             )
+
+        def on_delete_event(self, _widget: Gtk.Widget, _event: Gdk.Event) -> bool:
+            self.hide_to_background()
             return True
 
         def on_owner_change(self, clipboard: Gtk.Clipboard, *_args: object) -> None:
