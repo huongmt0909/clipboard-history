@@ -30,9 +30,6 @@ IMAGES_DIR = DATA_DIR / "images"
 # Bỏ qua ảnh quá lớn để không phình ổ đĩa (10MB)
 MAX_IMAGE_BYTES = 10 * 1024 * 1024
 DEFAULT_SHORTCUT_BINDING = "<Ctrl><Alt>v"
-GNOME_CUSTOM_KEY_PATH = (
-    "/org/gnome/settings-daemon/plugins/media-keys/custom-keybindings/custom0"
-)
 
 
 def log(message: str) -> None:
@@ -119,33 +116,94 @@ def get_shortcut_display() -> str:
     return gnome_to_human_display(get_shortcut_binding())
 
 
+CUSTOM_KEYBINDINGS_BASE = (
+    "/org/gnome/settings-daemon/plugins/media-keys/custom-keybindings"
+)
+GNOME_MEDIA_KEYS_SCHEMA = "org.gnome.settings-daemon.plugins.media-keys"
+
+
+def gsettings_get_list(schema: str, key: str) -> List[str]:
+    import ast
+
+    if not shutil_which("gsettings"):
+        return []
+    result = subprocess.run(
+        ["gsettings", "get", schema, key], capture_output=True, text=True, check=False
+    )
+    text = result.stdout.strip()
+    if text.startswith("@as"):
+        text = text[len("@as"):].strip()
+    try:
+        value = ast.literal_eval(text)
+        if isinstance(value, list):
+            return [str(item) for item in value]
+    except (ValueError, SyntaxError):
+        pass
+    return []
+
+
+def dconf_read(path: str) -> str:
+    if not shutil_which("dconf"):
+        return ""
+    result = subprocess.run(
+        ["dconf", "read", path], capture_output=True, text=True, check=False
+    )
+    return result.stdout.strip()
+
+
+def find_clipboard_slot(existing: List[str]) -> str:
+    """Tìm slot custom-keybinding cho app.
+
+    Ưu tiên tái dùng slot đang trỏ tới clipboard-history (idempotent);
+    nếu chưa có thì lấy slot trống đầu tiên. KHÔNG đụng slot của app khác.
+    """
+    candidates = list(existing)
+    for index in range(50):
+        path = f"{CUSTOM_KEYBINDINGS_BASE}/custom{index}/"
+        if path not in candidates:
+            candidates.append(path)
+
+    for path in candidates:
+        if "clipboard-history" in dconf_read(f"{path}command"):
+            return path
+
+    for index in range(50):
+        path = f"{CUSTOM_KEYBINDINGS_BASE}/custom{index}/"
+        if path in existing:
+            continue
+        if not any(
+            dconf_read(f"{path}{key}") for key in ("name", "command", "binding")
+        ):
+            return path
+
+    return f"{CUSTOM_KEYBINDINGS_BASE}/custom0/"
+
+
 def apply_gnome_shortcut(binding: str) -> bool:
+    if not shutil_which("dconf"):
+        return False
+
     command_path = str(Path.home() / ".local" / "bin" / "clipboard-history")
-    custom_path = f"{GNOME_CUSTOM_KEY_PATH}/"
-    schema = "org.gnome.settings-daemon.plugins.media-keys"
+    existing = gsettings_get_list(GNOME_MEDIA_KEYS_SCHEMA, "custom-keybindings")
+    slot = find_clipboard_slot(existing)
 
+    subprocess.run(["dconf", "write", f"{slot}name", f"'{APP_NAME}'"], check=False)
+    subprocess.run(
+        ["dconf", "write", f"{slot}command", f"'{command_path} show'"], check=False
+    )
+    subprocess.run(["dconf", "write", f"{slot}binding", f"'{binding}'"], check=False)
+
+    # Gộp vào danh sách hiện có, KHÔNG ghi đè (tránh xoá binding của app khác).
     if shutil_which("gsettings"):
+        merged = list(existing)
+        if slot not in merged:
+            merged.append(slot)
+        items = ", ".join(f"'{path}'" for path in merged)
         subprocess.run(
-            ["gsettings", "set", schema, "custom-keybindings", f"['{custom_path}']"],
+            ["gsettings", "set", GNOME_MEDIA_KEYS_SCHEMA, "custom-keybindings", f"[{items}]"],
             check=False,
         )
-
-    if shutil_which("dconf"):
-        subprocess.run(
-            ["dconf", "write", f"{GNOME_CUSTOM_KEY_PATH}/name", f"'{APP_NAME}'"],
-            check=False,
-        )
-        subprocess.run(
-            ["dconf", "write", f"{GNOME_CUSTOM_KEY_PATH}/command", f"'{command_path} show'"],
-            check=False,
-        )
-        subprocess.run(
-            ["dconf", "write", f"{GNOME_CUSTOM_KEY_PATH}/binding", f"'{binding}'"],
-            check=False,
-        )
-        return True
-
-    return False
+    return True
 
 
 def save_shortcut(binding: str, display: Optional[str] = None) -> bool:
