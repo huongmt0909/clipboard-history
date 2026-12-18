@@ -8,7 +8,7 @@ Trình quản lý lịch sử clipboard cho Ubuntu (GNOME, Wayland & X11). Lưu 
 - Hỗ trợ **văn bản và ảnh**. Ảnh hiển thị **thumbnail** ngay trong danh sách.
 - Phím tắt toàn cục để mở danh sách (mặc định `Ctrl+Alt+V`), đổi được.
 - Tự **dán ngay** mục đã chọn vào cửa sổ đang focus (clipboard + Ctrl+V qua `ydotool`/`xdotool`).
-- KHÔNG chạy nền: chỉ ghi lịch sử khi bạn mở app (mở từ app grid "Clipboard History" hoặc `clipboard-history app`).
+- Tự chạy ẩn khi đăng nhập (autostart) nên luôn ghi lịch sử; chỉ một bản chạy cùng lúc. Mở cửa sổ từ app grid "Clipboard History" hoặc `clipboard-history app` (nếu đã chạy ẩn thì hiện cửa sổ lên).
 - Tự giải phóng ổ đĩa: text quá 10 mục không được giữ; file ảnh bị loại sẽ được xoá (kèm quét file ảnh mồ côi).
 
 ## Yêu cầu
@@ -40,7 +40,7 @@ systemctl --user enable --now ydotoold
 clipboard-history app
 ```
 
-`install.sh` cài file vào `~/.local/share/clipboard-history/`, tạo lệnh `~/.local/bin/clipboard-history`, đăng ký phím tắt GNOME và launcher trong app grid (KHÔNG autostart — app chỉ chạy khi bạn mở).
+`install.sh` cài file vào `~/.local/share/clipboard-history/`, tạo lệnh `~/.local/bin/clipboard-history`, đăng ký phím tắt GNOME, launcher trong app grid và autostart (`app --hidden`). Trên X11 không cần `xclip`/`xsel`: app đọc và ghi clipboard bằng GTK (nếu có `xclip`/`xsel` thì ưu tiên dùng chúng).
 
 ## Sử dụng
 
@@ -50,6 +50,7 @@ clipboard-history app
 
 ```bash
 clipboard-history app            # chạy app (cửa sổ + lắng nghe copy)
+clipboard-history app --hidden   # chạy ẩn (dùng cho autostart)
 clipboard-history show           # mở danh sách chọn-để-dán
 clipboard-history status         # xem backend/phím tắt/các mục đã lưu
 clipboard-history save           # lưu thủ công clipboard hiện tại

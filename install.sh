@@ -26,9 +26,6 @@ fi
 
 mkdir -p "$APP_DIR" "$BIN_DIR" "$APPLICATIONS_DIR"
 
-# Gỡ autostart cũ nếu có (không chạy nền nữa)
-rm -f "$HOME/.config/autostart/clipboard-history.desktop"
-
 install -m 755 "$SOURCE_DIR/clipboard_history.py" "$APP_DIR/clipboard_history.py"
 install -m 755 "$SOURCE_DIR/clipboard-history-wrapper.sh" "$BIN_DIR/clipboard-history-wrapper"
 
@@ -38,17 +35,30 @@ exec "$BIN_DIR/clipboard-history-wrapper" "\$@"
 EOF
 chmod +x "$BIN_DIR/clipboard-history"
 
-# Launcher trong app grid để mở tay (KHÔNG tự chạy nền lúc đăng nhập)
+# Launcher trong app grid để mở cửa sổ (nếu app đang chạy ẩn thì hiện cửa sổ lên)
 cat > "$APPLICATIONS_DIR/clipboard-history.desktop" <<EOF
 [Desktop Entry]
 Type=Application
 Name=Clipboard History
-Comment=Lịch sử copy (text + ảnh) - chỉ chạy khi mở app
+Comment=Lịch sử copy (text + ảnh)
 Exec=$BIN_DIR/clipboard-history-wrapper app
 Terminal=false
 Categories=Utility;
 StartupNotify=false
 EOF
+# Tự chạy ẩn khi đăng nhập để luôn ghi lịch sử (mở danh sách bằng phím tắt)
+AUTOSTART_DIR="$HOME/.config/autostart"
+mkdir -p "$AUTOSTART_DIR"
+cat > "$AUTOSTART_DIR/clipboard-history.desktop" <<EOF
+[Desktop Entry]
+Type=Application
+Name=Clipboard History
+Comment=Ghi lịch sử copy (chạy ẩn)
+Exec=$BIN_DIR/clipboard-history-wrapper app --hidden
+Terminal=false
+X-GNOME-Autostart-enabled=true
+EOF
+
 update-desktop-database "$APPLICATIONS_DIR" 2>/dev/null || true
 
 systemctl --user disable --now clipboard-history.service 2>/dev/null || true
@@ -57,8 +67,8 @@ python3 "$APP_DIR/clipboard_history.py" setup
 
 echo
 echo "Cài đặt xong!"
-echo "- KHÔNG chạy nền: chỉ ghi lịch sử khi bạn mở app"
-echo "- Mở app: tìm 'Clipboard History' trong app grid, hoặc chạy: clipboard-history app"
+echo "- Tự chạy ẩn khi đăng nhập (autostart); lần này chạy ngay: clipboard-history app --hidden"
+echo "- Mở cửa sổ: tìm 'Clipboard History' trong app grid, hoặc chạy: clipboard-history app"
 echo "- Xem lịch sử: Ctrl+Alt+V (đổi bằng: clipboard-history shortcut set)"
 echo "- Auto-paste (bước 2): bash $SOURCE_DIR/setup-paste.sh rồi đăng nhập lại"
 echo "- Kiểm tra auto-paste: clipboard-history check-paste"

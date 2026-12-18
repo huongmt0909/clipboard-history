@@ -8,6 +8,7 @@ import fcntl
 import hashlib
 import json
 import os
+import signal
 import subprocess
 import sys
 import time
@@ -446,6 +447,9 @@ def clipboard_backend() -> str:
         return "xclip"
     if shutil_which("xsel"):
         return "xsel"
+    if session_type() != "wayland" and os.environ.get("DISPLAY"):
+        # X11 không có xclip/xsel: đọc/ghi clipboard bằng chính GTK.
+        return "gtk"
     return "none"
 
 
@@ -455,9 +459,63 @@ def shutil_which(cmd: str) -> Optional[str]:
     return which(cmd)
 
 
+def _gtk_clipboard():
+    import gi
+
+    gi.require_version("Gdk", "3.0")
+    gi.require_version("Gtk", "3.0")
+    from gi.repository import Gdk, Gtk
+
+    Gtk.init([])
+    return Gtk.Clipboard.get(Gdk.SELECTION_CLIPBOARD)
+
+
+def read_clipboard_gtk_text() -> Optional[str]:
+    try:
+        return _gtk_clipboard().wait_for_text()
+    except Exception:
+        return None
+
+
+def read_clipboard_gtk_image_png() -> Optional[tuple[bytes, int, int]]:
+    try:
+        pixbuf = _gtk_clipboard().wait_for_image()
+        if pixbuf is None:
+            return None
+        ok, buffer = pixbuf.save_to_bufferv("png", [], [])
+        if not ok:
+            return None
+        return bytes(buffer), pixbuf.get_width(), pixbuf.get_height()
+    except Exception:
+        return None
+
+
+def write_clipboard_gtk_image(png: bytes) -> bool:
+    try:
+        import gi
+
+        gi.require_version("GdkPixbuf", "2.0")
+        from gi.repository import GdkPixbuf
+
+        loader = GdkPixbuf.PixbufLoader()
+        loader.write(png)
+        loader.close()
+        pixbuf = loader.get_pixbuf()
+        if pixbuf is None:
+            return False
+        clipboard = _gtk_clipboard()
+        clipboard.set_image(pixbuf)
+        clipboard.store()
+        return True
+    except Exception:
+        return False
+
+
 def read_clipboard() -> Optional[str]:
     backend = clipboard_backend()
     try:
+        if backend == "gtk":
+            return read_clipboard_gtk_text()
         if backend == "wayland":
             result = subprocess.run(
                 ["wl-paste", "-n"],
@@ -592,6 +650,8 @@ def write_clipboard_sync(text: str) -> bool:
 def list_clipboard_types() -> List[str]:
     backend = clipboard_backend()
     try:
+        if backend == "gtk":
+            return ["image/png"] if _gtk_clipboard().wait_is_image_available() else []
         if backend == "wayland":
             result = subprocess.run(
                 ["wl-paste", "--list-types"],
@@ -692,7 +752,13 @@ def store_image(png: bytes, width: int, height: int) -> dict:
 
 def read_clipboard_entry() -> Optional[dict]:
     """Ưu tiên ảnh; nếu không có ảnh thì lấy text. Trả về entry hoặc None."""
-    image = read_clipboard_image()
+    if clipboard_backend() == "gtk":
+        gtk_image = read_clipboard_gtk_image_png()
+        if gtk_image is not None and len(gtk_image[0]) <= MAX_IMAGE_BYTES:
+            return store_image(*gtk_image)
+        image = None
+    else:
+        image = read_clipboard_image()
     if image is not None:
         mime, data = image
         if len(data) <= MAX_IMAGE_BYTES:
@@ -721,6 +787,8 @@ def copy_image_to_clipboard(entry: dict) -> bool:
         return False
     data = path.read_bytes()
     backend = clipboard_backend()
+    if backend == "gtk":
+        return write_clipboard_gtk_image(data)
     try:
         if backend == "wayland":
             result = subprocess.run(
@@ -921,12 +989,17 @@ def is_ydotoold_healthy(*, force_refresh: bool = False) -> bool:
 def activate_target_window(window_id: Optional[str]) -> None:
     if not window_id or not shutil_which("xdotool"):
         return
-    subprocess.run(
-        ["xdotool", "windowactivate", "--sync", window_id],
-        capture_output=True,
-        timeout=2,
-        env=get_display_env(),
-    )
+    # Không dùng --sync: với cửa sổ đã active, xdotool chờ mãi một sự kiện không tới.
+    try:
+        subprocess.run(
+            ["xdotool", "windowactivate", window_id],
+            capture_output=True,
+            timeout=2,
+            env=get_display_env(),
+        )
+    except (subprocess.SubprocessError, OSError):
+        pass
+    time.sleep(0.05)
 
 
 def ydotool_env() -> dict[str, str]:
@@ -1202,7 +1275,36 @@ def show_picker_gtk() -> int:
     return finish_picker_selection(selected_entry, active_window)
 
 
+def pump_gtk_events(seconds: float) -> None:
+    """Chạy vòng lặp sự kiện GTK một lúc để bên giữ clipboard trả lời được yêu cầu.
+
+    Trên X11, tiến trình vừa ghi clipboard bằng GTK chỉ phục vụ được người xin dữ liệu
+    (ứng dụng nhận Ctrl+V) khi vòng lặp chạy. Nếu thoát ngay hoặc chỉ sleep, ứng dụng
+    đích (Electron/Chromium như Cursor) chặn UI chờ câu trả lời.
+    """
+    try:
+        import gi
+
+        gi.require_version("Gtk", "3.0")
+        from gi.repository import Gtk
+
+        deadline = time.monotonic() + seconds
+        while time.monotonic() < deadline:
+            while Gtk.events_pending():
+                Gtk.main_iteration_do(False)
+            time.sleep(0.01)
+    except Exception:
+        time.sleep(seconds)
+
+
 def finish_picker_selection(entry: dict, active_window: Optional[str]) -> int:
+    code = _finish_picker_selection(entry, active_window)
+    if clipboard_backend() == "gtk":
+        pump_gtk_events(1.5)
+    return code
+
+
+def _finish_picker_selection(entry: dict, active_window: Optional[str]) -> int:
     is_image = entry.get("type") == "image"
 
     # Đường nhanh: đưa nội dung lên clipboard (tức thì) rồi gửi Ctrl+V.
@@ -1259,7 +1361,41 @@ def save_clipboard_command() -> int:
     return 0
 
 
-def run_app() -> int:
+def acquire_single_instance():
+    """Giữ khoá để chỉ một bản app chạy. Trả về file đang giữ khoá, hoặc None nếu đã có bản khác."""
+    runtime_dir = os.environ.get("XDG_RUNTIME_DIR") or f"/run/user/{os.getuid()}"
+    lock_path = Path(runtime_dir) / "clipboard-history.lock"
+    handle = open(lock_path, "a+")
+    try:
+        fcntl.flock(handle, fcntl.LOCK_EX | fcntl.LOCK_NB)
+    except OSError:
+        handle.seek(0)
+        try:
+            other_pid = int(handle.read().strip() or "0")
+        except ValueError:
+            other_pid = 0
+        handle.close()
+        return None, other_pid
+    handle.seek(0)
+    handle.truncate()
+    handle.write(str(os.getpid()))
+    handle.flush()
+    return handle, 0
+
+
+def run_app(hidden: bool = False) -> int:
+    lock_handle, other_pid = acquire_single_instance()
+    if lock_handle is None:
+        # Đã có bản đang chạy: không mở thêm (tránh ghi trùng lịch sử).
+        # Mở tay (không --hidden) thì báo bản đang chạy hiện cửa sổ lên.
+        if other_pid and not hidden:
+            try:
+                os.kill(other_pid, signal.SIGUSR1)
+            except OSError:
+                pass
+        log("App đã đang chạy, không mở thêm bản thứ hai.")
+        return 0
+
     import gi
 
     gi.require_version("Gdk", "3.0")
@@ -1349,9 +1485,15 @@ def run_app() -> int:
 
     Gtk.init([])
     app = ClipboardApp()
-    app.show_all()
-    log("App đang chạy trong session GNOME (không dùng systemd nền).")
+    # Bản mở thứ hai gửi SIGUSR1 để hiện lại cửa sổ của bản đang chạy.
+    GLib.unix_signal_add(GLib.PRIORITY_DEFAULT, signal.SIGUSR1, lambda: (app.show_all(), app.present(), True)[-1])
+    if hidden:
+        log("App chạy ẩn trong session GNOME. Mở danh sách bằng phím tắt.")
+    else:
+        app.show_all()
+        log("App đang chạy trong session GNOME (không dùng systemd nền).")
     Gtk.main()
+    lock_handle.close()
     return 0
 
 
@@ -1428,6 +1570,11 @@ def main() -> int:
         nargs="?",
         help="Ví dụ: Ctrl+Shift+V",
     )
+    parser.add_argument(
+        "--hidden",
+        action="store_true",
+        help="Dùng với lệnh app: chạy ẩn, không hiện cửa sổ (dùng cho autostart)",
+    )
     args = parser.parse_args()
 
     if args.command == "show":
@@ -1448,7 +1595,7 @@ def main() -> int:
             return set_shortcut_command(args.shortcut_binding)
         return print_shortcut_status()
     if args.command == "app":
-        return run_app()
+        return run_app(hidden=args.hidden)
     return daemon_loop()
 
 
