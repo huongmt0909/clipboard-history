@@ -73,6 +73,18 @@ clipboard-history shortcut set Ctrl+Shift+V   # đổi phím tắt
 - Trên Wayland, tự-dán cần `ydotoold` đang chạy và user thuộc nhóm `input` (xem `setup-paste.sh`).
 - Ảnh lớn hơn 20MB sẽ bị bỏ qua để tránh phình ổ đĩa (tối đa 10 ảnh nên thư mục ảnh có thể lên tới khoảng 200MB trong trường hợp xấu nhất).
 
+## Chạy test
+
+Chỉ dùng thư viện chuẩn của Python, không cần cài thêm:
+
+```bash
+python3 -m unittest discover -s tests -v
+```
+
+- Các test mặc định (lịch sử, hạn mức 10 text + 10 ảnh, khoá một bản chạy, đường nhanh mở danh sách) dùng thư mục dữ liệu tạm, không đụng lịch sử thật và không cần màn hình.
+- `tests/test_gui.py` cần phiên X11 thật và đặt nội dung lên clipboard thật, nên mặc định bị bỏ qua. Bật bằng `CLIPBOARD_HISTORY_GUI_TESTS=1` (app đang chạy của bạn cũng sẽ ghi vài mục thử vào lịch sử).
+- Dán vào ứng dụng khác (Cursor, trình duyệt) chưa có test tự động; kiểm tra tay.
+
 ## Gỡ cài đặt
 
 ```bash
