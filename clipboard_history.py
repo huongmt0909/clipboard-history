@@ -490,7 +490,7 @@ def read_clipboard_gtk_image_png() -> Optional[tuple[bytes, int, int]]:
         return None
 
 
-def write_clipboard_gtk_image(png: bytes) -> bool:
+def write_clipboard_gtk_image(png: bytes, store: bool = True) -> bool:
     try:
         import gi
 
@@ -505,7 +505,8 @@ def write_clipboard_gtk_image(png: bytes) -> bool:
             return False
         clipboard = _gtk_clipboard()
         clipboard.set_image(pixbuf)
-        clipboard.store()
+        if store:
+            clipboard.store()
         return True
     except Exception:
         return False
@@ -553,7 +554,7 @@ def read_clipboard() -> Optional[str]:
     return None
 
 
-def write_clipboard_gtk(text: str) -> bool:
+def write_clipboard_gtk(text: str, store: bool = True) -> bool:
     try:
         import gi
 
@@ -564,7 +565,8 @@ def write_clipboard_gtk(text: str) -> bool:
         Gtk.init([])
         clipboard = Gtk.Clipboard.get(Gdk.SELECTION_CLIPBOARD)
         clipboard.set_text(text, -1)
-        clipboard.store()
+        if store:
+            clipboard.store()
         return True
     except Exception:
         return False
@@ -640,6 +642,10 @@ def wait_clipboard_contains(text: str, timeout: float = 0.4) -> bool:
 
 
 def write_clipboard_sync(text: str) -> bool:
+    if clipboard_backend() == "gtk":
+        # Mình là bên giữ clipboard nên set_text có hiệu lực ngay, không cần đọc lại để xác nhận.
+        # store() làm sau khi dán.
+        return write_clipboard_gtk(text, store=False)
     if write_clipboard(text) and wait_clipboard_contains(text):
         return True
     if write_clipboard_gtk(text) and wait_clipboard_contains(text, timeout=0.3):
@@ -788,7 +794,8 @@ def copy_image_to_clipboard(entry: dict) -> bool:
     data = path.read_bytes()
     backend = clipboard_backend()
     if backend == "gtk":
-        return write_clipboard_gtk_image(data)
+        # store() sau khi dán (xem finish_picker_selection) để không chặn đường dán.
+        return write_clipboard_gtk_image(data, store=False)
     try:
         if backend == "wayland":
             result = subprocess.run(
@@ -999,7 +1006,6 @@ def activate_target_window(window_id: Optional[str]) -> None:
         )
     except (subprocess.SubprocessError, OSError):
         pass
-    time.sleep(0.05)
 
 
 def ydotool_env() -> dict[str, str]:
@@ -1007,12 +1013,13 @@ def ydotool_env() -> dict[str, str]:
     return {**os.environ, "YDOTOOL_SOCKET": socket_path}
 
 
-def paste_with_xdotool(window_id: Optional[str]) -> bool:
+def paste_with_xdotool(window_id: Optional[str], activate: bool = True) -> bool:
     if not shutil_which("xdotool"):
         return False
 
     env = get_display_env()
-    activate_target_window(window_id)
+    if activate:
+        activate_target_window(window_id)
 
     result = subprocess.run(
         ["xdotool", "key", "--clearmodifiers", "ctrl+v"],
@@ -1024,8 +1031,16 @@ def paste_with_xdotool(window_id: Optional[str]) -> bool:
 
 
 def prepare_paste_focus(active_window: Optional[str]) -> None:
-    time.sleep(PASTE_FOCUS_DELAY)
+    if not active_window or not shutil_which("xdotool"):
+        time.sleep(PASTE_FOCUS_DELAY)
+        return
     activate_target_window(active_window)
+    # Chờ đúng lúc cửa sổ đích nhận focus (thường vài chục ms) thay vì ngủ cố định.
+    deadline = time.monotonic() + 0.4
+    while time.monotonic() < deadline:
+        if get_active_window_id() == active_window:
+            return
+        time.sleep(0.01)
 
 
 def paste_with_ydotool() -> bool:
@@ -1300,6 +1315,12 @@ def pump_gtk_events(seconds: float) -> None:
 def finish_picker_selection(entry: dict, active_window: Optional[str]) -> int:
     code = _finish_picker_selection(entry, active_window)
     if clipboard_backend() == "gtk":
+        # Đã dán xong: giờ mới giao clipboard cho trình quản lý clipboard của GNOME,
+        # rồi giữ vòng lặp để trả lời yêu cầu lấy dữ liệu từ ứng dụng đích.
+        try:
+            _gtk_clipboard().store()
+        except Exception:
+            pass
         pump_gtk_events(1.5)
     return code
 
@@ -1315,9 +1336,11 @@ def _finish_picker_selection(entry: dict, active_window: Optional[str]) -> int:
 
     prepare_paste_focus(active_window)
 
+    # Trên X11, xdotool nhanh hơn ydotool (~100ms so với ~200ms) và không cần uinput;
+    # cửa sổ đích đã được kích hoạt ở prepare_paste_focus nên không kích hoạt lại.
     if copied and (
-        simulate_paste()
-        or (session_type() != "wayland" and paste_with_xdotool(active_window))
+        (session_type() != "wayland" and paste_with_xdotool(active_window, activate=False))
+        or simulate_paste()
     ):
         return 0
 
