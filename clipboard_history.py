@@ -1321,7 +1321,8 @@ def finish_picker_selection(entry: dict, active_window: Optional[str]) -> int:
             _gtk_clipboard().store()
         except Exception:
             pass
-        pump_gtk_events(1.5)
+        if not RUNNING_IN_APP:
+            pump_gtk_events(1.5)
     return code
 
 
@@ -1384,11 +1385,41 @@ def save_clipboard_command() -> int:
     return 0
 
 
+# True khi code chạy bên trong app chạy ngầm (vòng lặp GTK luôn chạy, không cần giữ thêm).
+RUNNING_IN_APP = False
+
+
+def lock_path() -> Path:
+    runtime_dir = os.environ.get("XDG_RUNTIME_DIR") or f"/run/user/{os.getuid()}"
+    return Path(runtime_dir) / "clipboard-history.lock"
+
+
+def show_via_running_app() -> bool:
+    """Nếu app đang chạy ngầm thì nhờ nó mở danh sách (SIGUSR2) và trả True.
+
+    Nhanh hơn nhiều so với khởi động một tiến trình Python + GTK mới mỗi lần bấm phím tắt.
+    Khoá file còn bị giữ nghĩa là app còn sống nên không có nguy cơ gửi tín hiệu nhầm tiến trình.
+    """
+    try:
+        with open(lock_path(), "a+") as handle:
+            try:
+                fcntl.flock(handle, fcntl.LOCK_EX | fcntl.LOCK_NB)
+            except OSError:
+                handle.seek(0)
+                pid = int(handle.read().strip() or "0")
+                if pid > 0:
+                    os.kill(pid, signal.SIGUSR2)
+                    return True
+                return False
+            fcntl.flock(handle, fcntl.LOCK_UN)
+    except (OSError, ValueError):
+        pass
+    return False
+
+
 def acquire_single_instance():
     """Giữ khoá để chỉ một bản app chạy. Trả về file đang giữ khoá, hoặc None nếu đã có bản khác."""
-    runtime_dir = os.environ.get("XDG_RUNTIME_DIR") or f"/run/user/{os.getuid()}"
-    lock_path = Path(runtime_dir) / "clipboard-history.lock"
-    handle = open(lock_path, "a+")
+    handle = open(lock_path(), "a+")
     try:
         fcntl.flock(handle, fcntl.LOCK_EX | fcntl.LOCK_NB)
     except OSError:
@@ -1407,7 +1438,10 @@ def acquire_single_instance():
 
 
 def run_app(hidden: bool = False) -> int:
+    global RUNNING_IN_APP
     lock_handle, other_pid = acquire_single_instance()
+    if lock_handle is not None:
+        RUNNING_IN_APP = True
     if lock_handle is None:
         # Đã có bản đang chạy: không mở thêm (tránh ghi trùng lịch sử).
         # Mở tay (không --hidden) thì báo bản đang chạy hiện cửa sổ lên.
@@ -1439,7 +1473,7 @@ def run_app(hidden: bool = False) -> int:
             self.status_label = status
 
             self.open_button = Gtk.Button()
-            self.open_button.connect("clicked", lambda *_: show_picker())
+            self.open_button.connect("clicked", lambda *_: os.kill(os.getpid(), signal.SIGUSR2))
 
             shortcut_button = Gtk.Button(label="Đổi phím tắt...")
             shortcut_button.connect("clicked", self.on_change_shortcut)
@@ -1510,6 +1544,25 @@ def run_app(hidden: bool = False) -> int:
     app = ClipboardApp()
     # Bản mở thứ hai gửi SIGUSR1 để hiện lại cửa sổ của bản đang chạy.
     GLib.unix_signal_add(GLib.PRIORITY_DEFAULT, signal.SIGUSR1, lambda: (app.show_all(), app.present(), True)[-1])
+    picker_open = False
+
+    def open_picker_in_app() -> bool:
+        nonlocal picker_open
+        if picker_open:
+            return True
+        picker_open = True
+        try:
+            # Luôn dùng danh sách GTK: zenity chạy kiểu chặn sẽ làm đứng vòng lặp của app
+            # (không trả lời được yêu cầu lấy clipboard từ ứng dụng khác).
+            save_current_clipboard()
+            show_picker_gtk()
+        except Exception:
+            log("Không thể mở danh sách clipboard.")
+        finally:
+            picker_open = False
+        return True
+
+    GLib.unix_signal_add(GLib.PRIORITY_DEFAULT, signal.SIGUSR2, open_picker_in_app)
     if hidden:
         log("App chạy ẩn trong session GNOME. Mở danh sách bằng phím tắt.")
     else:
@@ -1601,6 +1654,8 @@ def main() -> int:
     args = parser.parse_args()
 
     if args.command == "show":
+        if show_via_running_app():
+            return 0
         return show_picker()
     if args.command == "setup":
         setup_shortcut()

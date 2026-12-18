@@ -65,6 +65,11 @@ systemctl --user disable --now clipboard-history.service 2>/dev/null || true
 
 python3 "$APP_DIR/clipboard_history.py" setup
 
+# Khởi động lại app chạy ngầm để dùng bản mới (bản cũ không hiểu tín hiệu mở danh sách)
+pkill -f "clipboard_history.py app" 2>/dev/null || true
+sleep 0.5
+setsid nohup "$BIN_DIR/clipboard-history-wrapper" app --hidden >/dev/null 2>&1 &
+
 echo
 echo "Cài đặt xong!"
 echo "- Tự chạy ẩn khi đăng nhập (autostart); lần này chạy ngay: clipboard-history app --hidden"
