@@ -17,7 +17,12 @@ from pathlib import Path
 from typing import Deque, List, Optional
 
 APP_NAME = "Clipboard History"
-MAX_ITEMS = 10
+# Hạn mức riêng cho từng loại: tối đa 10 text và 10 ảnh. Mục thứ 11 của một loại
+# làm mục cũ nhất của chính loại đó bị bỏ (ảnh bị bỏ thì xoá luôn file).
+MAX_TEXT_ITEMS = 10
+MAX_IMAGE_ITEMS = 10
+MAX_ITEMS_BY_TYPE = {"text": MAX_TEXT_ITEMS, "image": MAX_IMAGE_ITEMS}
+MAX_ITEMS = MAX_TEXT_ITEMS + MAX_IMAGE_ITEMS  # tổng tối đa trong lịch sử
 # Chờ popup đóng và focus quay lại app trước khi gửi Ctrl+V
 PASTE_FOCUS_DELAY = 0.1
 _YDOTOOL_HEALTH_CACHE: tuple[bool, float] | None = None
@@ -28,8 +33,8 @@ CONFIG_FILE = DATA_DIR / "config.json"
 LOCK_FILE = DATA_DIR / "daemon.lock"
 HISTORY_LOCK_FILE = DATA_DIR / "history.lock"
 IMAGES_DIR = DATA_DIR / "images"
-# Bỏ qua ảnh quá lớn để không phình ổ đĩa (10MB)
-MAX_IMAGE_BYTES = 10 * 1024 * 1024
+# Bỏ qua ảnh quá lớn để không phình ổ đĩa (20MB)
+MAX_IMAGE_BYTES = 20 * 1024 * 1024
 DEFAULT_SHORTCUT_BINDING = "<Ctrl><Alt>v"
 
 
@@ -405,7 +410,7 @@ def load_history() -> List[dict]:
 def save_history(items: List[dict]) -> None:
     ensure_data_dir()
     HISTORY_FILE.write_text(
-        json.dumps(items[-MAX_ITEMS:], ensure_ascii=False, indent=2),
+        json.dumps(items[:MAX_ITEMS], ensure_ascii=False, indent=2),
         encoding="utf-8",
     )
 
@@ -879,6 +884,27 @@ def cleanup_orphan_images(history: List[dict]) -> None:
         pass
 
 
+def trim_history_by_type(history: Deque[dict]) -> None:
+    """Giữ tối đa MAX_ITEMS_BY_TYPE mục mỗi loại; bỏ mục cũ nhất của loại bị vượt."""
+    for kind, limit in MAX_ITEMS_BY_TYPE.items():
+        count = sum(1 for item in history if item.get("type") == kind)
+        # history xếp mới nhất ở đầu, nên mục cũ nhất của loại này nằm ở cuối.
+        for item in reversed(list(history)):
+            if count <= limit:
+                break
+            if item.get("type") != kind:
+                continue
+            history.remove(item)
+            cleanup_entry_file(item, history)
+            count -= 1
+
+
+def history_count_text(history: List[dict]) -> str:
+    texts = sum(1 for item in history if item.get("type") == "text")
+    images = sum(1 for item in history if item.get("type") == "image")
+    return f"{texts}/{MAX_TEXT_ITEMS} text, {images}/{MAX_IMAGE_ITEMS} ảnh"
+
+
 def add_entry_to_history(entry: dict, history: Deque[dict]) -> None:
     if entry.get("type") == "text":
         cleaned = normalize_clipboard_text(entry.get("text", ""))
@@ -893,8 +919,7 @@ def add_entry_to_history(entry: dict, history: Deque[dict]) -> None:
         if entry_key(existing) == key:
             history.remove(existing)
     history.appendleft(entry)
-    while len(history) > MAX_ITEMS:
-        cleanup_entry_file(history.pop(), history)
+    trim_history_by_type(history)
     save_history(list(history))
 
 
@@ -1469,7 +1494,7 @@ def run_app(hidden: bool = False) -> int:
             self.intro_label = Gtk.Label()
             self.intro_label.set_line_wrap(True)
 
-            status = Gtk.Label(label="Đã lưu: 0/10")
+            status = Gtk.Label(label="Đã lưu: ...")
             self.status_label = status
 
             self.open_button = Gtk.Button()
@@ -1499,7 +1524,7 @@ def run_app(hidden: bool = False) -> int:
             shortcut = get_shortcut_display()
             self.intro_label.set_markup(
                 "<b>Clipboard History</b>\n"
-                "Đang lắng nghe copy (tối đa 10 mục).\n"
+                "Đang lắng nghe copy (tối đa 10 text và 10 ảnh).\n"
                 f"Nhấn <b>{shortcut}</b> để chọn và dán."
             )
             self.open_button.set_label(f"Mở danh sách ({shortcut})")
@@ -1537,8 +1562,7 @@ def run_app(hidden: bool = False) -> int:
             GLib.timeout_add(200, delayed_fetch)
 
         def refresh_status(self) -> None:
-            count = len(load_history())
-            self.status_label.set_text(f"Đã lưu: {count}/{MAX_ITEMS}")
+            self.status_label.set_text(f"Đã lưu: {history_count_text(load_history())}")
 
     Gtk.init([])
     app = ClipboardApp()
@@ -1593,7 +1617,7 @@ def print_status() -> int:
     print(f"Backend: {backend}")
     print(f"Session: {session_type()}")
     print(f"Phím tắt: {get_shortcut_display()}")
-    print(f"Số mục đã lưu: {len(history)}/{MAX_ITEMS}")
+    print(f"Đã lưu: {history_count_text(history)}")
     for index, item in enumerate(history, start=1):
         print(f"{index}. {entry_preview(item)}")
     return 0

@@ -1,15 +1,15 @@
 # Clipboard History
 
-Trình quản lý lịch sử clipboard cho Ubuntu (GNOME, Wayland & X11). Lưu **10 mục copy gần nhất** — cả **văn bản lẫn ảnh** — và cho phép chọn lại để dán nhanh bằng một phím tắt.
+Trình quản lý lịch sử clipboard cho Ubuntu (GNOME, Wayland & X11). Lưu **10 văn bản và 10 ảnh** copy gần nhất — và cho phép chọn lại để dán nhanh bằng một phím tắt.
 
 ## Tính năng
 
-- Lưu tối đa 10 mục copy gần nhất (mới nhất lên đầu, tự khử trùng lặp).
+- Lưu tối đa **10 văn bản và 10 ảnh**, mỗi loại tính riêng (mới nhất lên đầu, tự khử trùng lặp). Mục thứ 11 của loại nào thì mục cũ nhất của chính loại đó bị bỏ; ảnh bị bỏ thì file ảnh cũng bị xoá.
 - Hỗ trợ **văn bản và ảnh**. Ảnh hiển thị **thumbnail** ngay trong danh sách.
 - Phím tắt toàn cục để mở danh sách (mặc định `Ctrl+Alt+V`), đổi được. Danh sách mở gần như tức thì vì phím tắt chỉ gửi tín hiệu cho app đang chạy ngầm.
 - Tự **dán ngay** mục đã chọn vào cửa sổ đang focus (clipboard + Ctrl+V qua `ydotool`/`xdotool`).
 - Tự chạy ẩn khi đăng nhập (autostart) nên luôn ghi lịch sử; chỉ một bản chạy cùng lúc. Mở cửa sổ từ app grid "Clipboard History" hoặc `clipboard-history app` (nếu đã chạy ẩn thì hiện cửa sổ lên).
-- Tự giải phóng ổ đĩa: text quá 10 mục không được giữ; file ảnh bị loại sẽ được xoá (kèm quét file ảnh mồ côi).
+- Tự giải phóng ổ đĩa: file ảnh của mục bị bỏ được xoá ngay, kèm quét file ảnh mồ côi; thư mục ảnh không bao giờ giữ quá 10 file.
 
 ## Yêu cầu
 
@@ -62,7 +62,7 @@ clipboard-history shortcut set Ctrl+Shift+V   # đổi phím tắt
 ## Dữ liệu
 
 - Lịch sử: `~/.local/share/clipboard-history/history.json`
-- Ảnh: `~/.local/share/clipboard-history/images/<hash>.png`
+- Ảnh (tối đa 10, ảnh cũ nhất tự bị xoá khi có ảnh mới vượt hạn mức): `~/.local/share/clipboard-history/images/<hash>.png`
 - Cấu hình (phím tắt): `~/.local/share/clipboard-history/config.json`
 
 ## Ghi chú
@@ -71,7 +71,7 @@ clipboard-history shortcut set Ctrl+Shift+V   # đổi phím tắt
 - **Chỉ một bản chạy**: app giữ khoá `$XDG_RUNTIME_DIR/clipboard-history.lock` (ghi PID). Mở thêm bản thứ hai không tạo bản mới; mở không kèm `--hidden` thì hiện cửa sổ của bản đang chạy (`SIGUSR1`). Phím tắt mở danh sách gửi `SIGUSR2` tới PID đó.
 - **X11**: không cần `xclip`/`xsel`, app đọc/ghi clipboard bằng GTK. **Wayland**: dùng `wl-clipboard`; chế độ chạy ẩn trên Wayland chưa được kiểm thử (compositor có thể không báo thay đổi clipboard cho cửa sổ không có focus).
 - Trên Wayland, tự-dán cần `ydotoold` đang chạy và user thuộc nhóm `input` (xem `setup-paste.sh`).
-- Ảnh lớn hơn 10MB sẽ bị bỏ qua để tránh phình ổ đĩa.
+- Ảnh lớn hơn 20MB sẽ bị bỏ qua để tránh phình ổ đĩa (tối đa 10 ảnh nên thư mục ảnh có thể lên tới khoảng 200MB trong trường hợp xấu nhất).
 
 ## Gỡ cài đặt
 
