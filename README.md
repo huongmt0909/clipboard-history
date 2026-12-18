@@ -6,7 +6,7 @@ Trình quản lý lịch sử clipboard cho Ubuntu (GNOME, Wayland & X11). Lưu 
 
 - Lưu tối đa 10 mục copy gần nhất (mới nhất lên đầu, tự khử trùng lặp).
 - Hỗ trợ **văn bản và ảnh**. Ảnh hiển thị **thumbnail** ngay trong danh sách.
-- Phím tắt toàn cục để mở danh sách (mặc định `Ctrl+Alt+V`), đổi được.
+- Phím tắt toàn cục để mở danh sách (mặc định `Ctrl+Alt+V`), đổi được. Danh sách mở gần như tức thì vì phím tắt chỉ gửi tín hiệu cho app đang chạy ngầm.
 - Tự **dán ngay** mục đã chọn vào cửa sổ đang focus (clipboard + Ctrl+V qua `ydotool`/`xdotool`).
 - Tự chạy ẩn khi đăng nhập (autostart) nên luôn ghi lịch sử; chỉ một bản chạy cùng lúc. Mở cửa sổ từ app grid "Clipboard History" hoặc `clipboard-history app` (nếu đã chạy ẩn thì hiện cửa sổ lên).
 - Tự giải phóng ổ đĩa: text quá 10 mục không được giữ; file ảnh bị loại sẽ được xoá (kèm quét file ảnh mồ côi).
@@ -16,7 +16,7 @@ Trình quản lý lịch sử clipboard cho Ubuntu (GNOME, Wayland & X11). Lưu 
 Cài tự động qua `install.sh`, gồm:
 
 - `wl-clipboard` (`wl-copy`/`wl-paste`) — clipboard trên Wayland.
-- `zenity` — danh sách dạng popup (chỉ cho lịch sử toàn text; có ảnh sẽ tự dùng GTK).
+- `zenity` — danh sách dạng popup, chỉ dùng khi app chưa chạy ngầm và lịch sử toàn text (khi app đang chạy, danh sách luôn là giao diện GTK).
 - `libnotify-bin` (`notify-send`) — thông báo.
 - `python3-gi` + GTK 3 + GdkPixbuf (`gir1.2-gtk-3.0`, `gir1.2-gdkpixbuf-2.0`) — giao diện GTK và thumbnail ảnh. Thường đã có sẵn trên Ubuntu GNOME.
 
@@ -25,7 +25,7 @@ Auto-paste (bước 2, tuỳ chọn) qua `setup-paste.sh`: `ydotool` + `ydotoold
 ## Cài đặt
 
 ```bash
-git clone <repo-url> clipboard-history
+git clone https://github.com/huongmt0909/clipboard-history.git
 cd clipboard-history
 
 # Bước 1: cài app + phím tắt + autostart
@@ -36,7 +36,7 @@ bash setup-paste.sh
 # Nếu được yêu cầu, ĐĂNG XUẤT + ĐĂNG NHẬP lại rồi chạy:
 systemctl --user enable --now ydotoold
 
-# Mở app ngay
+# Mở cửa sổ app (tuỳ chọn; install.sh đã khởi động app chạy ẩn sẵn)
 clipboard-history app
 ```
 
@@ -45,13 +45,14 @@ clipboard-history app
 ## Sử dụng
 
 - Copy như bình thường — app tự lưu vào lịch sử.
-- Nhấn phím tắt (mặc định `Ctrl+Alt+V`) để mở danh sách, chọn mục → tự dán. Double-click để dán ngay.
+- Nhấn phím tắt (mặc định `Ctrl+Alt+V`) để mở danh sách, chọn mục → tự dán. Double-click hoặc Enter để dán ngay.
+- Đóng cửa sổ app (nút X) chỉ ẩn nó xuống nền; app vẫn ghi lịch sử.
 - Lệnh CLI:
 
 ```bash
 clipboard-history app            # chạy app (cửa sổ + lắng nghe copy)
 clipboard-history app --hidden   # chạy ẩn (dùng cho autostart)
-clipboard-history show           # mở danh sách chọn-để-dán
+clipboard-history show           # mở danh sách chọn-để-dán (nhờ app đang chạy ngầm mở)
 clipboard-history status         # xem backend/phím tắt/các mục đã lưu
 clipboard-history save           # lưu thủ công clipboard hiện tại
 clipboard-history check-paste    # kiểm tra điều kiện auto-paste
@@ -66,6 +67,20 @@ clipboard-history shortcut set Ctrl+Shift+V   # đổi phím tắt
 
 ## Ghi chú
 
-- **Bản chạy thật** là bản cài ở `~/.local/share/clipboard-history/clipboard_history.py`. Sau khi sửa source, chạy lại `bash install.sh` (hoặc `setup-paste.sh`) rồi khởi động lại app để áp dụng.
+- **Bản chạy thật** là bản cài ở `~/.local/share/clipboard-history/clipboard_history.py`. Sau khi sửa source, chạy lại `bash install.sh`: script tự khởi động lại app chạy ngầm để dùng bản mới.
+- **Chỉ một bản chạy**: app giữ khoá `$XDG_RUNTIME_DIR/clipboard-history.lock` (ghi PID). Mở thêm bản thứ hai không tạo bản mới; mở không kèm `--hidden` thì hiện cửa sổ của bản đang chạy (`SIGUSR1`). Phím tắt mở danh sách gửi `SIGUSR2` tới PID đó.
+- **X11**: không cần `xclip`/`xsel`, app đọc/ghi clipboard bằng GTK. **Wayland**: dùng `wl-clipboard`; chế độ chạy ẩn trên Wayland chưa được kiểm thử (compositor có thể không báo thay đổi clipboard cho cửa sổ không có focus).
 - Trên Wayland, tự-dán cần `ydotoold` đang chạy và user thuộc nhóm `input` (xem `setup-paste.sh`).
 - Ảnh lớn hơn 10MB sẽ bị bỏ qua để tránh phình ổ đĩa.
+
+## Gỡ cài đặt
+
+```bash
+pkill -f "clipboard_history.py app"
+rm -f ~/.config/autostart/clipboard-history.desktop \
+      ~/.local/share/applications/clipboard-history.desktop \
+      ~/.local/bin/clipboard-history ~/.local/bin/clipboard-history-wrapper
+rm -rf ~/.local/share/clipboard-history   # xoá luôn lịch sử và ảnh đã lưu
+```
+
+Phím tắt GNOME gỡ trong Cài đặt, Bàn phím, Phím tắt tuỳ chỉnh.
